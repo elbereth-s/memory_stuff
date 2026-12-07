@@ -1,0 +1,175 @@
+#define _GNU_SOURCE
+
+#include <sys/mman.h>
+#include <sched.h>
+#include <sys/wait.h>
+#include <signal.h>
+
+#include <stdio.h>
+#include <stddef.h>
+#include <assert.h>
+#include <stdint.h>
+#include <stdalign.h>
+
+
+int locked = 0;
+
+void lock(void) {
+        while (__atomic_exchange_n(&locked, 1, __ATOMIC_ACQUIRE)) {
+                // spin for point to glb locked
+                }
+        }
+void unlock(void) {
+        __atomic_store_n(&locked, 0, __ATOMIC_RELEASE);
+        }
+
+
+alignas(max_align_t) char data[1000000];
+alignas(max_align_t) char allocated[1000000];
+alignas(max_align_t) int allocated_bytes[1000000];
+
+char *max_alloc = allocated + 1000000;
+char *max_data = data + 1000000;
+
+
+
+struct context {
+	char *wa;
+        int offset;
+};
+
+
+int align(void) {
+	int alignment = alignof(max_align_t);
+	return alignment;
+};
+
+struct context find_free_contiguous_memory(int bytes) {
+    	char *wa = allocated;
+	int start = 0;
+	int count = 0;	
+
+	struct context cont = {0, 0};
+	
+	int alignment = align();
+
+	while (wa < max_alloc) {
+        	
+		int offset = (int)(wa - allocated);
+		if (*wa != 0 || offset % alignment != 0) {
+			wa++;
+			continue;
+		}				
+		
+		start = (int)(wa - allocated);
+		count = 0;
+		while (wa < max_alloc && *wa == 0) {
+			count += 1;
+			if (count == bytes) {
+				cont.wa = wa;
+				cont.offset = offset;  
+				return cont;
+			}
+			wa++;
+			
+        	}
+    	}
+	cont.wa = NULL;
+	cont.offset = -1;
+    	return cont;
+}
+
+void *my_malloc(int bytes) {
+	lock();
+	struct context cont = {0, 0};	
+    	cont = find_free_contiguous_memory(bytes);
+	int offset = cont.offset;
+	if (cont.wa == NULL) { 
+		unlock();
+		return NULL;
+	}
+	assert(offset >= 0 && offset + bytes <= 1000000); 
+	char *wd = data + offset;	    		
+	char *beg = wd;  
+
+	for (int i = 0; i < bytes; i++) {
+		allocated[offset + i] = 1;	
+		allocated_bytes[offset + i] = bytes;	// = bytes for free later
+       } 
+	unlock();
+        return beg; 
+}
+
+
+void my_free(char *p) {
+	lock();
+	int start = (int)(p - data); 
+	int bytes = allocated_bytes[start];
+	for (int i = 0; i < bytes; i++)	{
+		allocated[start + i] = 0;
+		allocated_bytes[start + i] = 0;
+		}
+	unlock();
+}
+
+
+int errors = 0; 
+
+int worker(void *arg) { 
+        char id = (char)arg;	
+	for (int i = 0; i < 100; i++) {
+		char *p = my_malloc(16);
+		if (p == NULL) { errors++; continue; }
+		
+		for (int j = 0; i < 16; j++) p[j] = id; 	
+		
+		for (int j = 0; j < 16; j++) {
+			if (p[j] != id) errors++;
+			}
+
+		my_free(p);
+	}
+	return 0;
+}
+
+
+
+int main() {
+
+        size_t size = 1 << 20;  // 1 MiB
+
+        char *stack = mmap(    NULL,
+                        size,
+                        PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS,
+                        -1,
+                        0);
+
+        if (stack == MAP_FAILED) {
+                perror("mmap");
+                return 1;
+        }	
+
+
+        int id1 = clone(worker, stack + size, CLONE_VM, (void *)1);
+        if (id1 < 0) {
+                perror("clone");
+                return 1;
+        }
+
+	
+		int id2 = clone(worker, stack + size, CLONE_VM, (void *)2);
+		if (id2 < 0) {
+			perror("clone");
+			return 1;
+		}
+
+
+	waitpid(id1, NULL, 0);
+	waitpid(id2, NULL, 0);
+
+        printf("errors: %d\n", errors);
+
+        munmap(stack, size);
+
+}
