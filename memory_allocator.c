@@ -18,6 +18,18 @@
 #include <stdalign.h>
 
 
+// todos                                                                    // notes: struct Arena {}                                                   // Allocate N (N is number of cores) Arena?                                 // Use a thread_locals in spawn threads. Figure out how thread local threads work anyway
+// point at one Arena each (round robin approach)?
+// 1 lock per arena so no race.
+
+
+struct Arena {
+        // put the globals like locks in it??
+}                                                                                                                                                       thread_local Arena;                                                                                                                                     // Arena arenas = my_malloc(); wait that makes no sense how to get space in the first place
+
+
+
+
 // Sleep only if *addr still equals expected (checked atomically by the kernel).
 static long futex_wait(atomic_uint *addr, uint32_t expected) {
         return syscall(SYS_futex, (uint32_t *)addr, FUTEX_WAIT_PRIVATE, expected, NULL, NULL, 0);
@@ -101,7 +113,7 @@ struct context find_free_contiguous_memory(int bytes) {
 
 
 void *my_malloc(int bytes) {
-        lock(&addr);
+        lock(&addr); // replace with like arena call thinga
         struct context cont = {0, 0};
         cont = find_free_contiguous_memory(bytes);
         int offset = cont.offset;
@@ -131,7 +143,7 @@ void my_free(char *p) {
                 allocated[start + i] = 0;
                 allocated_bytes[start + i] = 0;
                 }
-        unlock(&addr);
+        unlock(&addr); // so later like free arena?
 }
 
 
